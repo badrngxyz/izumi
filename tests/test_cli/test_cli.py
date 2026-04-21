@@ -191,5 +191,6 @@ class TestDirectMainExecution(PatchSSHTestCase):
                 diff=True,
                 retry=0,
                 retry_delay=5,
+                exec_immediate=False,
             )
             assert e.args == (0,)

@@ -468,7 +468,12 @@ def execute_immediately(state, host, op_hash):
     op_meta = state.get_op_meta(op_hash)
     op_data = state.get_op_data_for_host(host, op_hash)
     op_data.parent_op_hash = host.executing_op_hash
-    log_operation_start(op_meta, op_types=["nested"], prefix="")
+
+    op_types = []
+    if host.executing_op_hash:
+        op_types.append("nested")
+
+    log_operation_start(op_meta, op_types=op_types, prefix="")
     run_host_op(state, host, op_hash)
 
 

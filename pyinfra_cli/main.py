@@ -150,6 +150,12 @@ CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
     default=5,
     help="Delay in seconds between retry attempts.",
 )
+@click.option(
+    "--exec-immediate",
+    is_flag=True,
+    default=False,
+    help="Execute operations immediately as they are encountered (no planning/diff phase).",
+)
 # SSH connector args
 # TODO: remove the non-ssh-prefixed variants
 @click.option("--ssh-user", "--user", "ssh_user", help="SSH user to connect as.")
@@ -292,6 +298,7 @@ def _main(
     serial: bool,
     retry: int,
     retry_delay: int,
+    exec_immediate: bool,
     debug: bool,
     debug_all: bool,
     debug_facts: bool,
@@ -374,10 +381,25 @@ def _main(
     state.set_stage(StateStage.Connect)
     connect_all(state)
 
+    if exec_immediate:
+        yes = True  # Treat immediate execution as "yes" to skip diff checks if any code relies on it
+
     state.set_stage(StateStage.Prepare)
+
+    if exec_immediate:
+        logger.info("--> Executing operations immediately...")
+        state.set_stage(StateStage.Execute)
+        state.is_executing = True
+
     can_diff, state, config = _handle_commands(
         state, config, command, original_operations, operations
     )
+
+    if exec_immediate:
+        logger.info("--> Results:")
+        state.set_stage(StateStage.Disconnect)
+        print_results(state)
+        _exit()
 
     # Print proposed changes, execute unless --dry, and exit
     #
