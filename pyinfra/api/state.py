@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from enum import IntEnum
-from graphlib import CycleError, TopologicalSorter
 from multiprocessing import cpu_count
 from typing import TYPE_CHECKING, Callable, Iterator, Optional
 
@@ -163,13 +162,6 @@ class State:
     # Warning counters by stage
     stage_warnings: dict[StateStage, int] = defaultdict(int)
 
-    # Whether we are executing operations (ie hosts are all ready)
-    is_executing: bool = False
-
-    # Whether we should check for operation changes as part of the operation ordering phase, this
-    # allows us to guesstimate which ops will result in changes on which hosts.
-    check_for_changes: bool = True
-
     print_noop_info: bool = False  # print "[host] noop: reason for noop"
     print_fact_info: bool = False  # print "loaded fact X"
     print_input: bool = False
@@ -188,7 +180,6 @@ class State:
         self,
         inventory: Optional["Inventory"] = None,
         config: Optional["Config"] = None,
-        check_for_changes: bool = True,
         **kwargs,
     ):
         """
@@ -198,8 +189,6 @@ class State:
             inventory (Optional[Inventory], optional): The inventory. Defaults to None.
             config (Optional[Config], optional): The config object. Defaults to None.
         """
-        self.check_for_changes = check_for_changes
-
         if inventory:
             self.init(inventory, config, **kwargs)
 
@@ -292,9 +281,6 @@ class State:
     def get_warning_counter(self) -> int:
         return self.stage_warnings[self.current_stage]
 
-    def should_check_for_changes(self):
-        return self.check_for_changes
-
     def add_callback_handler(self, handler):
         if not isinstance(handler, BaseStateCallback):
             raise TypeError(
@@ -306,42 +292,6 @@ class State:
         for handler in self.callback_handlers:
             func = getattr(handler, method_name)
             func(self, *args, **kwargs)
-
-    def get_op_order(self):
-        ts: TopologicalSorter = TopologicalSorter()
-
-        for host in self.inventory:
-            for i, op_hash in enumerate(host.op_hash_order):
-                if not i:
-                    ts.add(op_hash)
-                else:
-                    ts.add(op_hash, host.op_hash_order[i - 1])
-
-        final_op_order = []
-
-        try:
-            ts.prepare()
-        except CycleError as e:
-            raise PyinfraError(
-                (
-                    "Cycle detected in operation ordering DAG.\n"
-                    f"    Error: {e}\n\n"
-                    "    This can happen when using loops in operation code, "
-                    "please see: https://docs.pyinfra.com/en/latest/deploy-process.html#loops-cycle-errors"  # noqa: E501
-                ),
-            )
-
-        while ts.is_active():
-            # Ensure that where we have multiple different operations that can be executed in any
-            # dependency order we order them by line numbers.
-            node_group = sorted(
-                ts.get_ready(),
-                key=lambda op_hash: self.op_meta[op_hash].op_order,
-            )
-            ts.done(*node_group)
-            final_op_order.extend(node_group)
-
-        return final_op_order
 
     def get_op_meta(self, op_hash: str) -> StateOperationMeta:
         return self.op_meta[op_hash]

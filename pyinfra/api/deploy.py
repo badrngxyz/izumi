@@ -7,6 +7,7 @@ creation (eg pyinfra-openstack).
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Callable, Optional, cast
 
+import gevent
 from typing_extensions import ParamSpec
 
 import pyinfra
@@ -46,9 +47,15 @@ def add_deploy(state: "State", deploy_func: Callable[..., Any], *args, **kwargs)
         hosts = [hosts]
 
     with ctx_state.use(state):
+        greenlet_to_host = {}
         for deploy_host in hosts:
-            with ctx_host.use(deploy_host):
-                deploy_func(*args, **kwargs)
+            def run(h):
+                with ctx_host.use(h):
+                    deploy_func(*args, **kwargs)
+            
+            greenlet_to_host[state.pool.spawn(run, deploy_host)] = deploy_host
+        
+        gevent.joinall(greenlet_to_host.keys())
 
 
 P = ParamSpec("P")

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import time
 import traceback
-from itertools import product
 from socket import error as socket_error, timeout as timeout_error
 from typing import TYPE_CHECKING, Optional, cast
 
@@ -12,8 +11,7 @@ from paramiko import SSHException
 
 from pyinfra import logger
 from pyinfra.connectors.util import CommandOutput, OutputLine
-from pyinfra.context import ctx_host, ctx_state
-from pyinfra.progress import progress_spinner
+from pyinfra.context import ctx_host
 
 from .arguments import CONNECTOR_ARGUMENT_KEYS, ConnectorArguments
 from .command import FunctionCommand, PyinfraCommand, StringCommand
@@ -236,162 +234,3 @@ def _run_host_op(state: "State", host: "Host", op_hash: str) -> Optional[bool]:
     )
 
     return return_status
-
-
-# Run all operations strategies
-#
-
-
-def _run_host_op_with_context(state: "State", host: "Host", op_hash: str):
-    with ctx_host.use(host):
-        return run_host_op(state, host, op_hash)
-
-
-def _run_host_ops(state: "State", host: "Host", progress=None):
-    """
-    Run all ops for a single server.
-    """
-
-    logger.debug("Running all ops on %s", host)
-
-    for op_hash in state.get_op_order():
-        op_meta = state.get_op_meta(op_hash)
-        log_operation_start(op_meta)
-
-        result = _run_host_op_with_context(state, host, op_hash)
-
-        # Trigger CLI progress if provided
-        if progress:
-            progress((host, op_hash))
-
-        if result is False:
-            raise PyinfraError(
-                "Error in operation {0} on {1}".format(
-                    ", ".join(op_meta.names),
-                    host,
-                ),
-            )
-
-
-def _run_serial_ops(state: "State"):
-    """
-    Run all ops for all servers, one server at a time.
-    """
-
-    for host in list(state.inventory.iter_active_hosts()):
-        host_operations = product([host], state.get_op_order())
-        with progress_spinner(host_operations) as progress:
-            try:
-                _run_host_ops(
-                    state,
-                    host,
-                    progress=progress,
-                )
-            except PyinfraError:
-                state.fail_hosts({host})
-
-
-def _run_no_wait_ops(state: "State"):
-    """
-    Run all ops for all servers at once.
-    """
-
-    hosts_operations = product(state.inventory.iter_active_hosts(), state.get_op_order())
-    with progress_spinner(hosts_operations) as progress:
-        # Spawn greenlet for each host to run *all* ops
-        if state.pool is None:
-            raise PyinfraError("No pool found on state.")
-        greenlets = [
-            state.pool.spawn(
-                _run_host_ops,
-                state,
-                host,
-                progress=progress,
-            )
-            for host in state.inventory.iter_active_hosts()
-        ]
-        gevent.joinall(greenlets)
-
-
-def _run_single_op(state: "State", op_hash: str):
-    """
-    Run a single operation for all servers. Can be configured to run in serial.
-    """
-
-    state.trigger_callbacks("operation_start", op_hash)
-
-    op_meta = state.get_op_meta(op_hash)
-    log_operation_start(op_meta)
-
-    failed_hosts = set()
-
-    if op_meta.global_arguments["_serial"]:
-        with progress_spinner(state.inventory.iter_active_hosts()) as progress:
-            # For each host, run the op
-            for host in state.inventory.iter_active_hosts():
-                result = _run_host_op_with_context(state, host, op_hash)
-                progress(host)
-
-                if not result:
-                    failed_hosts.add(host)
-
-    else:
-        # Start with the whole inventory in one batch
-        batches = [list(state.inventory.iter_active_hosts())]
-
-        # If parallel set break up the inventory into a series of batches
-        parallel = op_meta.global_arguments["_parallel"]
-        if parallel:
-            hosts = list(state.inventory.iter_active_hosts())
-            batches = [hosts[i : i + parallel] for i in range(0, len(hosts), parallel)]
-
-        for batch in batches:
-            with progress_spinner(batch) as progress:
-                # Spawn greenlet for each host
-                if state.pool is None:
-                    raise PyinfraError("No pool found on state.")
-                greenlet_to_host = {
-                    state.pool.spawn(_run_host_op_with_context, state, host, op_hash): host
-                    for host in batch
-                }
-
-                # Trigger CLI progress as hosts complete if provided
-                for greenlet in gevent.iwait(greenlet_to_host.keys()):
-                    host = greenlet_to_host[greenlet]
-                    progress(host)
-
-                # Get all the results
-                for greenlet, host in greenlet_to_host.items():
-                    if not greenlet.get():
-                        failed_hosts.add(host)
-
-    # Now all the batches/hosts are complete, fail any failures
-    state.fail_hosts(failed_hosts)
-
-    state.trigger_callbacks("operation_end", op_hash)
-
-
-def run_ops(state: "State", serial: bool = False, no_wait: bool = False):
-    """
-    Runs all operations across all servers in a configurable manner.
-
-    Args:
-        state (``pyinfra.api.State`` obj): the deploy state to execute
-        serial (boolean): whether to run operations host by host
-        no_wait (boolean): whether to wait for all hosts between operations
-    """
-
-    # Flag state as deploy in process
-    state.is_executing = True
-
-    with ctx_state.use(state):
-        # Run all ops, but server by server
-        if serial:
-            _run_serial_ops(state)
-        # Run all the ops on each server in parallel (not waiting at each operation)
-        elif no_wait:
-            _run_no_wait_ops(state)
-        # Default: run all ops in order, waiting at each for all servers to complete
-        else:
-            for op_hash in state.get_op_order():
-                _run_single_op(state, op_hash)

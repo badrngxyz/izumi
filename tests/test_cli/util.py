@@ -12,5 +12,7 @@ def run_cli(*arguments):
     runner = CliRunner()
     result = runner.invoke(cli, arguments, standalone_mode=False)
     pyinfra.is_cli = False
+    if result.exit_code != 0:
+        print(result.output)
     chdir(cwd)
     return result

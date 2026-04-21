@@ -65,7 +65,7 @@ def print_state_operations(state: "State"):
     click.echo(err=True)
     click.echo("--> Operation order:", err=True)
     click.echo(err=True)
-    for op_hash in state.get_op_order():
+    for op_hash in sorted(state.op_meta.keys(), key=lambda h: state.op_meta[h].op_order):
         meta = state.op_meta[op_hash]
         hosts = set(host for host, operations in state.ops.items() if op_hash in operations)
 
@@ -235,51 +235,6 @@ def pretty_op_name(op_meta):
     return name
 
 
-def print_meta(state: "State"):
-    rows: List[Tuple[Callable, Union[List[str], str]]] = [
-        (logger.info, ["Operation", "Change", "Conditional Change"]),
-    ]
-
-    for op_hash in state.get_op_order():
-        hosts_in_op = []
-        hosts_maybe_in_op = []
-        for host in state.inventory.iter_activated_hosts():
-            if op_hash in state.ops[host]:
-                op_data = state.get_op_data_for_host(host, op_hash)
-                if op_data.operation_meta._maybe_is_change:
-                    if op_data.global_arguments["_if"]:
-                        hosts_maybe_in_op.append(host.name)
-                    else:
-                        hosts_in_op.append(host.name)
-
-        rows.append(
-            (
-                logger.info,
-                [
-                    pretty_op_name(state.op_meta[op_hash]),
-                    (
-                        "-"
-                        if len(hosts_in_op) == 0
-                        else "{0} ({1})".format(
-                            len(hosts_in_op),
-                            truncate(", ".join(sorted(hosts_in_op)), 48),
-                        )
-                    ),
-                    (
-                        "-"
-                        if len(hosts_maybe_in_op) == 0
-                        else "{0} ({1})".format(
-                            len(hosts_maybe_in_op),
-                            truncate(", ".join(sorted(hosts_maybe_in_op)), 48),
-                        )
-                    ),
-                ],
-            )
-        )
-
-    print_rows(rows)
-
-
 def print_results(state: "State"):
     rows: List[Tuple[Callable, Union[List[str], str]]] = [
         (logger.info, ["Operation", "Hosts", "Success", "Error", "No Change"]),
@@ -287,7 +242,7 @@ def print_results(state: "State"):
 
     totals = {"hosts": 0, "success": 0, "error": 0, "no_change": 0}
 
-    for op_hash in state.get_op_order():
+    for op_hash in sorted(state.op_meta.keys(), key=lambda h: state.op_meta[h].op_order):
         hosts_in_op = 0
         hosts_in_op_success: list[str] = []
         hosts_in_op_error: list[str] = []

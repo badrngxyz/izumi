@@ -12,7 +12,6 @@ from pyinfra.api import Config, State
 from pyinfra.api.connect import connect_all, disconnect_all
 from pyinfra.api.exceptions import NoGroupError, PyinfraError
 from pyinfra.api.facts import get_facts
-from pyinfra.api.operations import run_ops
 from pyinfra.api.state import StateStage
 from pyinfra.api.util import get_kwargs_str
 from pyinfra.context import ctx_config, ctx_inventory, ctx_state
@@ -25,7 +24,6 @@ from .log import setup_logging
 from .prints import (
     print_facts,
     print_inventory,
-    print_meta,
     print_results,
     print_state_operations,
     print_support_info,
@@ -68,17 +66,11 @@ CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
     help="Don't execute operations on the target hosts.",
 )
 @click.option(
-    "--diff",
-    is_flag=True,
-    default=False,
-    help="Show the differences when changing text files and templates.",
-)
-@click.option(
     "-y",
     "--yes",
     is_flag=True,
     default=False,
-    help="Execute operations immediately on hosts without prompt or checking for changes.",
+    help="Execute operations immediately on hosts without prompt.",
     envvar="PYINFRA_YES",
     show_envvar=True,
 )
@@ -89,9 +81,21 @@ CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
 )
 @click.option("--fail-percent", type=int, help="% of hosts that need to fail before exiting early.")
 @click.option(
-    "--data",
-    multiple=True,
-    help="Override data values, format key=value.",
+    "--parallel",
+    type=int,
+    help="Number of operations to run in parallel.",
+)
+@click.option(
+    "--serial",
+    is_flag=True,
+    default=False,
+    help="Run operations in serial, host by host.",
+)
+@click.option(
+    "--retry",
+    type=int,
+    default=0,
+    help="Number of times to retry failed operations.",
 )
 @click.option(
     "--group-data",
@@ -149,12 +153,6 @@ CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
     type=int,
     default=5,
     help="Delay in seconds between retry attempts.",
-)
-@click.option(
-    "--exec-immediate",
-    is_flag=True,
-    default=False,
-    help="Execute operations immediately as they are encountered (no planning/diff phase).",
 )
 # SSH connector args
 # TODO: remove the non-ssh-prefixed variants
@@ -291,14 +289,11 @@ def _main(
     group_data,
     config_filename: str,
     dry: bool,
-    diff: bool,
     yes: bool,
     limit: Iterable,
-    no_wait: bool,
     serial: bool,
     retry: int,
     retry_delay: int,
-    exec_immediate: bool,
     debug: bool,
     debug_all: bool,
     debug_facts: bool,
@@ -338,9 +333,9 @@ def _main(
         shell_executable,
         fail_percent,
         yes,
-        diff,
         retry,
         retry_delay,
+        serial,
     )
     override_data = _set_override_data(
         data,
@@ -381,63 +376,12 @@ def _main(
     state.set_stage(StateStage.Connect)
     connect_all(state)
 
-    if exec_immediate:
-        yes = True  # Treat immediate execution as "yes" to skip diff checks if any code relies on it
-
-    state.set_stage(StateStage.Prepare)
-
-    if exec_immediate:
-        logger.info("--> Executing operations immediately...")
-        state.set_stage(StateStage.Execute)
-        state.is_executing = True
+    logger.info("--> Executing operations...")
+    state.set_stage(StateStage.Execute)
 
     can_diff, state, config = _handle_commands(
         state, config, command, original_operations, operations
     )
-
-    if exec_immediate:
-        logger.info("--> Results:")
-        state.set_stage(StateStage.Disconnect)
-        print_results(state)
-        _exit()
-
-    # Print proposed changes, execute unless --dry, and exit
-    #
-    if can_diff:
-        if yes:
-            logger.info("--> Skipping change detection")
-        else:
-            logger.info("--> Detected changes:")
-            print_meta(state)
-            click.echo(
-                """
-    Detected changes may not include every change pyinfra will execute.
-    Hidden side effects of operations may alter behaviour of future operations,
-    this will be shown in the results. The remote state will always be updated
-    to reflect the state defined by the input operations.""",
-                err=True,
-            )
-
-    # If --debug-facts or --debug-operations, print and exit
-    if debug_facts or debug_operations:
-        if debug_operations:
-            print_state_operations(state)
-
-        _exit()
-
-    if dry:
-        _exit()
-
-    if (
-        can_diff
-        and not yes
-        and not _do_confirm("Detected changes displayed above, skip this step with -y")
-    ):
-        _exit()
-
-    logger.info("--> Beginning operation run...")
-    state.set_stage(StateStage.Execute)
-    run_ops(state, serial=serial, no_wait=no_wait)
 
     logger.info("--> Results:")
     state.set_stage(StateStage.Disconnect)
@@ -595,9 +539,9 @@ def _set_config(
     shell_executable,
     fail_percent,
     yes,
-    diff,
     retry,
     retry_delay,
+    serial,
 ):
     logger.info("--> Loading config...")
 
@@ -625,15 +569,15 @@ def _set_config(
 
     if parallel:
         config.PARALLEL = parallel
+    
+    if serial:
+        config.PARALLEL = 1
 
     if shell_executable:
         config.SHELL = None if shell_executable in ("None", "null") else shell_executable
 
     if fail_percent is not None:
         config.FAIL_PERCENT = fail_percent
-
-    if diff:
-        config.DIFF = True
 
     if retry is not None:
         config.RETRY = retry

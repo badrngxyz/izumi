@@ -35,7 +35,6 @@ class TestOperationCli(PatchSSHTestCase):
 
     def test_deploy_operation(self):
         result = run_cli(
-            "-y",
             path.join("tests", "test_cli", "deploy", "inventories", "inventory.py"),
             "server.shell",
             "echo hi",
@@ -44,7 +43,6 @@ class TestOperationCli(PatchSSHTestCase):
 
     def test_deploy_operation_with_all(self):
         result = run_cli(
-            "-y",
             path.join("tests", "test_cli", "deploy", "inventory_all.py"),
             "server.shell",
             "echo hi",
@@ -53,7 +51,6 @@ class TestOperationCli(PatchSSHTestCase):
 
     def test_deploy_operation_json_args(self):
         result = run_cli(
-            "-y",
             path.join("tests", "test_cli", "deploy", "inventory_all.py"),
             "server.shell",
             '[["echo hi"], {}]',
@@ -120,16 +117,6 @@ class TestExecCli(PatchSSHTestCase):
         )
         assert result.exit_code == 0, result.stderr
 
-    def test_exec_command_with_no_wait(self):
-        result = run_cli(
-            path.join("tests", "test_cli", "deploy", "inventories", "inventory.py"),
-            "exec",
-            "--no-wait",
-            "--",
-            "echo hi",
-        )
-        assert result.exit_code == 0, result.stderr
-
     def test_exec_command_with_debug_operations(self):
         result = run_cli(
             path.join("tests", "test_cli", "deploy", "inventories", "inventory.py"),
@@ -170,6 +157,7 @@ class TestDirectMainExecution(PatchSSHTestCase):
                 ssh_key=None,
                 ssh_key_password=None,
                 ssh_password=None,
+                shell_executable=None,
                 sudo=False,
                 sudo_user=None,
                 use_sudo_password=False,
@@ -179,18 +167,14 @@ class TestDirectMainExecution(PatchSSHTestCase):
                 dry=False,
                 yes=True,
                 limit=None,
-                no_wait=False,
                 serial=False,
-                shell_executable=None,
                 data=tuple(),
                 debug=False,
                 debug_facts=False,
                 debug_all=False,
                 debug_operations=False,
                 config_filename="config.py",
-                diff=True,
                 retry=0,
                 retry_delay=5,
-                exec_immediate=False,
             )
             assert e.args == (0,)

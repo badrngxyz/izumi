@@ -13,6 +13,7 @@ from io import StringIO
 from types import FunctionType
 from typing import TYPE_CHECKING, Any, Callable, Generator, Iterator, Optional, cast
 
+import gevent
 from typing_extensions import ParamSpec, override
 
 import pyinfra
@@ -227,10 +228,19 @@ def add_op(state: State, op_func, *args, **kwargs):
         hosts = [hosts]
 
     with ctx_state.use(state):
-        results = {}
+        greenlet_to_host = {}
         for op_host in hosts:
-            with ctx_host.use(op_host):
-                results[op_host] = op_func(*args, **kwargs)
+            def run(h):
+                with ctx_host.use(h):
+                    return op_func(*args, **kwargs)
+            
+            greenlet_to_host[state.pool.spawn(run, op_host)] = op_host
+        
+        gevent.joinall(greenlet_to_host.keys())
+        
+        results = {}
+        for greenlet, op_host in greenlet_to_host.items():
+            results[op_host] = greenlet.get()
 
     return results
 
@@ -320,12 +330,11 @@ def _wrap_operation(func: Callable[P, Generator], _set_in_op: bool = True) -> Py
 
         def command_generator() -> Iterator[PyinfraCommand]:
             # Check global _if argument function and do nothing if returns False
-            if state.is_executing:
-                _ifs = global_arguments.get("_if")
-                if isinstance(_ifs, list) and not all(_if() for _if in _ifs):
-                    return
-                elif callable(_ifs) and not _ifs():
-                    return
+            _ifs = global_arguments.get("_if")
+            if isinstance(_ifs, list) and not all(_if() for _if in _ifs):
+                return
+            elif callable(_ifs) and not _ifs():
+                return
 
             host.in_op = _set_in_op
             host.current_op_hash = op_hash
@@ -343,34 +352,18 @@ def _wrap_operation(func: Callable[P, Generator], _set_in_op: bool = True) -> Py
                 host.current_op_global_arguments = None
                 host.current_op_deploy_data = None
 
-        op_is_change = None
-        if state.should_check_for_changes():
-            op_is_change = False
-            for _ in command_generator():
-                op_is_change = True
-                break
-        else:
-            # If not calling the op function to check for change we still want to ensure the args
-            # are valid, so use Signature.bind to trigger any TypeError.
-            signature(func).bind(*args, **kwargs)
-
         # Add host-specific operation data to state, this mutates state
         host_meta = state.get_meta_for_host(host)
         host_meta.ops += 1
-        if op_is_change:
-            host_meta.ops_change += 1
-        else:
-            host_meta.ops_no_change += 1
 
-        operation_meta = OperationMeta(op_hash, op_is_change)
+        operation_meta = OperationMeta(op_hash, None)
 
         # Add the server-relevant commands
         op_data = StateOperationHostData(command_generator, global_arguments, operation_meta)
         state.set_op_data_for_host(host, op_hash, op_data)
 
-        # If we're already in the execution phase, execute this operation immediately
-        if state.is_executing:
-            execute_immediately(state, host, op_hash)
+        # Execute!
+        execute_immediately(state, host, op_hash)
 
         # Return result meta for use in deploy scripts
         return operation_meta
@@ -474,7 +467,9 @@ def execute_immediately(state, host, op_hash):
         op_types.append("nested")
 
     log_operation_start(op_meta, op_types=op_types, prefix="")
-    run_host_op(state, host, op_hash)
+    result = run_host_op(state, host, op_hash)
+    if result is False:
+        state.fail_hosts({host})
 
 
 def _get_arg_value(arg):

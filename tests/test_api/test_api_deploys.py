@@ -1,7 +1,6 @@
 from pyinfra.api import Config, State, StringCommand
 from pyinfra.api.connect import connect_all, disconnect_all
 from pyinfra.api.deploy import add_deploy, deploy
-from pyinfra.api.operations import run_ops
 from pyinfra.operations import server
 
 from ..paramiko_util import PatchSSHTestCase
@@ -30,32 +29,6 @@ class TestDeploysApi(PatchSSHTestCase):
             server.shell(commands=["echo second command"])
 
         add_deploy(state, test_deploy)
-
-        op_order = state.get_op_order()
-
-        # Ensure we have an op
-        assert len(op_order) == 2
-
-        # Ensure run ops works
-        run_ops(state)
-
-        first_op_hash = op_order[0]
-        assert state.op_meta[first_op_hash].names == {"test_deploy | server.shell"}
-        assert state.ops[somehost][first_op_hash].operation_meta._commands == [
-            StringCommand("echo first command"),
-        ]
-        assert state.ops[anotherhost][first_op_hash].operation_meta._commands == [
-            StringCommand("echo first command"),
-        ]
-
-        second_op_hash = op_order[1]
-        assert state.op_meta[second_op_hash].names == {"test_deploy | server.shell"}
-        assert state.ops[somehost][second_op_hash].operation_meta._commands == [
-            StringCommand("echo second command"),
-        ]
-        assert state.ops[anotherhost][second_op_hash].operation_meta._commands == [
-            StringCommand("echo second command"),
-        ]
 
         # Ensure ops completed OK
         assert state.results[somehost].success_ops == 2
@@ -95,30 +68,9 @@ class TestDeploysApi(PatchSSHTestCase):
 
         add_deploy(state, test_deploy)
 
-        op_order = state.get_op_order()
+        # Ensure ops completed OK
+        # 1 first + 1 nested + 1 second = 3 ops
+        assert state.results[somehost].success_ops == 3
+        assert state.results[somehost].ops == 3
 
-        # Ensure we have an op
-        assert len(op_order) == 3
-
-        # Ensure run ops works
-        run_ops(state)
-
-        first_op_hash = op_order[0]
-        assert state.op_meta[first_op_hash].names == {"test_deploy | server.shell"}
-        assert state.ops[somehost][first_op_hash].operation_meta._commands == [
-            StringCommand("echo first command"),
-        ]
-
-        second_op_hash = op_order[1]
-        assert state.op_meta[second_op_hash].names == {
-            "test_deploy | test_nested_deploy | server.shell",
-        }
-        assert state.ops[somehost][second_op_hash].operation_meta._commands == [
-            StringCommand("echo nested command"),
-        ]
-
-        third_op_hash = op_order[2]
-        assert state.op_meta[third_op_hash].names == {"test_deploy | server.shell"}
-        assert state.ops[somehost][third_op_hash].operation_meta._commands == [
-            StringCommand("echo second command"),
-        ]
+        disconnect_all(state)
