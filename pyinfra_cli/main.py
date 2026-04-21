@@ -3,7 +3,7 @@ import sys
 import warnings
 from fnmatch import fnmatch
 from os import chdir as os_chdir, getcwd, path
-from typing import Iterable, List, Tuple, Union
+from typing import Iterable, List, Optional, Tuple, Union
 
 import click
 
@@ -103,6 +103,11 @@ CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
     help="Paths to load additional group data from (overrides matching keys).",
 )
 @click.option(
+    "--data",
+    multiple=True,
+    help="Key/value data to pass to operations.",
+)
+@click.option(
     "--config",
     "config_filename",
     help="Specify config file to use (default: config.py).",
@@ -129,24 +134,11 @@ CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
 @click.option("--su-user", help="Which user to su to.")
 @click.option("--shell-executable", help='Shell to use (ex: "sh", "cmd", "ps").')
 # Operation flow args
-@click.option("--parallel", type=int, help="Number of operations to run in parallel.")
 @click.option(
     "--no-wait",
     is_flag=True,
     default=False,
     help="Don't wait between operations for hosts.",
-)
-@click.option(
-    "--serial",
-    is_flag=True,
-    default=False,
-    help="Run operations in serial, host by host.",
-)
-@click.option(
-    "--retry",
-    type=int,
-    default=0,
-    help="Number of times to retry failed operations.",
 )
 @click.option(
     "--retry-delay",
@@ -272,28 +264,29 @@ def _main(
     inventory,
     operations: Union[List, Tuple],
     verbosity: int,
-    chdir: str,
+    chdir: Optional[str],
     ssh_user,
-    ssh_port: int,
+    ssh_port: Optional[int],
     ssh_key,
-    ssh_key_password: str,
-    ssh_password: str,
+    ssh_key_password: Optional[str],
+    ssh_password: Optional[str],
     shell_executable,
     sudo: bool,
-    sudo_user: str,
+    sudo_user: Optional[str],
     use_sudo_password: bool,
-    su_user: str,
-    parallel: int,
+    su_user: Optional[str],
+    parallel: Optional[int],
     fail_percent: int,
     data,
     group_data,
     config_filename: str,
     dry: bool,
     yes: bool,
-    limit: Iterable,
+    limit: Optional[Iterable],
     serial: bool,
     retry: int,
     retry_delay: int,
+    no_wait: bool,
     debug: bool,
     debug_all: bool,
     debug_facts: bool,

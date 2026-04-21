@@ -149,9 +149,8 @@ class TestDirectMainExecution(PatchSSHTestCase):
             _main(
                 inventory=path.join("tests", "test_deploy", "inventories", "inventory.py"),
                 operations=["server.shell", "echo hi"],
-                chdir=None,
-                group_data=None,
                 verbosity=0,
+                chdir=None,
                 ssh_user=None,
                 ssh_port=None,
                 ssh_key=None,
@@ -164,17 +163,38 @@ class TestDirectMainExecution(PatchSSHTestCase):
                 su_user=None,
                 parallel=None,
                 fail_percent=0,
+                data=tuple(),
+                group_data=None,
+                config_filename="config.py",
                 dry=False,
                 yes=True,
                 limit=None,
                 serial=False,
-                data=tuple(),
-                debug=False,
-                debug_facts=False,
-                debug_all=False,
-                debug_operations=False,
-                config_filename="config.py",
                 retry=0,
                 retry_delay=5,
+                no_wait=False,
+                debug=False,
+                debug_all=False,
+                debug_facts=False,
+                debug_operations=False,
             )
             assert e.args == (0,)
+
+
+from collections import Counter
+
+from pyinfra_cli.main import cli
+
+
+class TestCliDefinition(TestCase):
+    def test_no_duplicate_options(self):
+        all_opts = []
+        for param in cli.params:
+            all_opts.extend(param.opts)
+
+        counts = Counter(all_opts)
+        duplicates = [opt for opt, count in counts.items() if count > 1]
+
+        assert not duplicates, "Duplicate CLI options found: {0}".format(
+            ", ".join(duplicates),
+        )
